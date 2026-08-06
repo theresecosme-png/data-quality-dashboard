@@ -30,7 +30,6 @@ st.title("📊 Data Quality Scorecard & Anomalies Dashboard")
 uploaded_files = st.file_uploader("Upload your dataset(s) (CSV or Excel)", type=['csv', 'xlsx', 'xls'], accept_multiple_files=True)
 
 def analyze_data(uploaded_file):
-    # 1. Load the file
     try:
         if uploaded_file.name.endswith('.csv'):
             try:
@@ -51,11 +50,6 @@ def analyze_data(uploaded_file):
     total_cols = len(df.columns)
     total_cells = total_rows * total_cols
     
-    # --- ERROR TRACKERS ---
-    date_error_mask = pd.Series(False, index=df.index)
-    amount_error_mask = pd.Series(False, index=df.index)
-    sci_notation_mask = pd.Series(False, index=df.index)
-
     # --- ROW-LEVEL ERROR TRACKERS ---
     date_error_mask = pd.Series(False, index=df.index)
     amount_error_mask = pd.Series(False, index=df.index)
@@ -69,12 +63,6 @@ def analyze_data(uploaded_file):
     amount_error_idx = {}
     sci_error_idx = {}
     dummy_error_idx = {}
-    
-    # NEW: Tracker for dummy/test accounts
-    dummy_test_mask = pd.Series(False, index=df.index)
-    
-    duplicate_mask = df.duplicated(keep=False)
-    null_mask = df.isnull().any(axis=1)
 
     # --- SECTION 1: OVERALL DATA SCORECARDS ---
     st.markdown("### 📌 Overall Dataset Scorecards")
@@ -159,16 +147,16 @@ def analyze_data(uploaded_file):
 
     # --- SECTION 4: AMOUNT SCORECARDS & ANOMALIES ---
     st.markdown("### 💰 Amount Scorecards & Anomalies")
-    amount_keywords = ['amount', 'price', 'cost', 'total', 'revenue', 'salary','vat','fee']
+    amount_keywords = ['amount', 'price', 'cost', 'total', 'revenue', 'salary']
     amount_cols = [col for col in df.columns if any(kw in col.lower() for kw in amount_keywords)]
     
     if not amount_cols:
         st.info("No amount-related columns found (based on keywords).")
     else:
         for col in amount_cols:
-            
             is_null_mask = df[col].isna()
             null_count = is_null_mask.sum()
+            null_indices = df.index[is_null_mask]
             
             non_null_series = df[col].dropna()
             
@@ -179,12 +167,16 @@ def analyze_data(uploaded_file):
                 parsed_amounts = pd.to_numeric(non_null_series, errors='coerce')
 
             invalid_amounts_mask = parsed_amounts.isna()
-            #invalid_amounts_count = invalid_amounts_mask.sum()
+            invalid_amounts_count = invalid_amounts_mask.sum()
             valid_total = parsed_amounts.sum()
             
+            # Track errors for highlights
             error_indices = non_null_series.index[invalid_amounts_mask]
             amount_error_mask.loc[error_indices] = True
-            amount_error_mask.loc[is_null_mask] = True
+            amount_error_mask.loc[null_indices] = True
+            
+            # Combine invalid formats and nulls for cell highlighting
+            amount_error_idx[col] = error_indices.union(null_indices)
             
             st.markdown(f"**Column: {col}**")
             amt_col1, amt_col3 = st.columns(2)
@@ -230,16 +222,15 @@ def analyze_data(uploaded_file):
     st.markdown("### 🧪 Dummy & Test Data Identification")
     dummy_test_data = []
     
-    # Just the words themselves. (DUMMY is technically covered by DUM, but safe to keep)
-    dummy_pattern = r'DUM|DUMMY|TEST' 
+    # Python's .* is the equivalent of SQL's % 
+    # This means "Anything, followed by DUM/DUMMY/TEST, followed by anything"
+    dummy_pattern = r'(?i).*(DUMY|DUMMY|TEST).*' 
     
     for col in df.columns:
-        # Check both standard objects and PyArrow string types
-        if df[col].dtype == 'object' or df[col].dtype.name.startswith('string'):
+        if df[col].dtype == 'object' or df[col].dtype == 'string':
             non_null_series = df[col].dropna()
             if not non_null_series.empty:
-                # NEW: case=False handles the case insensitivity much better with PyArrow
-                is_dummy = non_null_series.astype(str).str.contains(dummy_pattern, case=False, regex=True)
+                is_dummy = non_null_series.astype(str).str.contains(dummy_pattern, regex=True)
                 dummy_count = is_dummy.sum()
                 
                 if dummy_count > 0:
@@ -259,8 +250,8 @@ def analyze_data(uploaded_file):
         st.plotly_chart(fig_dummy, use_container_width=True)
     else:
         st.success("No Dummy or Test accounts found in the dataset! 🎉")
-
-
+    
+    st.divider()
 
     # Master Error Tracker Update
     master_error_mask = duplicate_mask | null_mask | date_error_mask | amount_error_mask | sci_notation_mask | dummy_test_mask
@@ -295,8 +286,6 @@ def analyze_data(uploaded_file):
                 styles.loc[subset_df.index.intersection(indices), col] = 'background-color: #b2dfdb; color: #004d40;'
                 
         return styles
-
-    st.divider()
 
     # --- SECTION 7: DISPLAY DATA & ANOMALIES TABS ---
     with st.expander(f"🔍 View Datasets & Issues for {uploaded_file.name}", expanded=True):
@@ -365,4 +354,4 @@ if uploaded_files:
         with tab:
             analyze_data(file)
 
-###  streamlit run C:\Users\therese.cosme\Documents\_Files\QA_Dashboard\app.py --server.maxMessageSize 500 --server.maxUploadSize 2000
+###  streamlit run C:\Users\therese.cosme\Documents\_Files\QA_Dashboard_V4.py --server.maxMessageSize 500 --server.maxUploadSize 2000
